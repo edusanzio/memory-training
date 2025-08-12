@@ -1,0 +1,4 @@
+@import "tailwindcss";
+
+/* opcional, só pra min-h-screen ficar perfeito */
+html, body, #root { height: 100%; }
