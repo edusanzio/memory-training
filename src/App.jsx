@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import confetti from "canvas-confetti";
 
 export default function MemorizadorPAO() {
@@ -11,6 +11,23 @@ export default function MemorizadorPAO() {
   const [inputValue, setInputValue] = useState("");
   const [voiceReady, setVoiceReady] = useState(false);
   const voicesRef = useRef(null);
+  const [showSuccess, setShowSuccess] = useState(false);
+  const [showError, setShowError] = useState(false);
+
+  // Adicionar estatísticas
+  const [stats, setStats] = useState({
+    totalAttempts: 0,
+    successfulAttempts: 0,
+    averageTime: 0
+  });
+
+  // Adicionar timer
+  const [timer, setTimer] = useState(0);
+  const [isTiming, setIsTiming] = useState(false);
+
+  // Adicionar modo de prática
+  const [practiceMode, setPracticeMode] = useState(false);
+  const [difficulty, setDifficulty] = useState('easy'); // easy, medium, hard
 
   useEffect(() => {
     const loadVoices = () => {
@@ -22,6 +39,19 @@ export default function MemorizadorPAO() {
       window.speechSynthesis.onvoiceschanged = loadVoices;
     }
   }, []);
+
+  // Salvar configurações no localStorage
+  useEffect(() => {
+    const savedQtd = localStorage.getItem('memorizador-qtd');
+    const savedGroup6 = localStorage.getItem('memorizador-group6');
+    if (savedQtd) setQtd(Number(savedQtd));
+    if (savedGroup6) setGroup6(savedGroup6 === 'true');
+  }, []);
+
+  useEffect(() => {
+    localStorage.setItem('memorizador-qtd', qtd.toString());
+    localStorage.setItem('memorizador-group6', group6.toString());
+  }, [qtd, group6]);
 
   const digitsDisplay = useMemo(() => {
     if (!rawDigits) return "";
@@ -73,7 +103,7 @@ export default function MemorizadorPAO() {
     window.speechSynthesis.speak(u);
   };
 
-  const speakNextDigit = () => {
+  const speakNextDigit = useCallback(() => {
     if (!rawDigits) return;
     if (cursor >= rawDigits.length) {
       speak("Fim da lista");
@@ -82,7 +112,7 @@ export default function MemorizadorPAO() {
     const d = rawDigits[cursor];
     speak(d);
     setCursor(c => Math.min(c + 1, rawDigits.length));
-  };
+  }, [rawDigits, cursor, speak]);
 
   const resetSequence = () => setCursor(0);
 
@@ -95,15 +125,18 @@ export default function MemorizadorPAO() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [rawDigits, cursor]);
+  }, [rawDigits, cursor, speakNextDigit]);
 
   const handleInputChange = (e) => {
     const val = e.target.value;
     const cleanRaw = rawDigits;
     const cleanVal = val.replace(/\s/g, "");
     setInputValue(val);
+    
     if (cleanVal === cleanRaw) {
+      setShowSuccess(true);
       confetti({ particleCount: 200, spread: 100 });
+      setTimeout(() => setShowSuccess(false), 3000);
     }
   };
 
@@ -183,6 +216,7 @@ export default function MemorizadorPAO() {
           <button
             onClick={speakNextDigit}
             disabled={!rawDigits}
+            aria-label="Falar próximo dígito"
             className="bg-blue-600 text-white rounded-xl px-4 py-3 font-medium disabled:opacity-40 hover:bg-blue-500"
           >
             Falar próximo dígito
