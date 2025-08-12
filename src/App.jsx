@@ -162,7 +162,7 @@ export default function MemorizadorPAO() {
 
         <section className="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
           <div className="flex flex-col gap-2">
-            <label htmlFor="qtd" className="text-sm text-orange-200">Quantos dígitos?</label>
+            <label htmlFor="qtd" className="text-sm text-orange-200">Quantos dígitos??</label>
             <input
               id="qtd"
               type="number"
