@@ -62,21 +62,17 @@ export default function MemorizadorPAO() {
   };
   const ordinal = (n) => `${n}°`;
 
-  // Monta a sequência de validação no padrão Dominic, baseada no tamanho real gerado
+  // Quantos dígitos finais serão invertidos na validação
+  const DOMINIC_TAIL = 22; // <-- mude aqui
+
   const dominicSequenceFrom = (raw) => {
     const n = raw.length;
-    if (n === 30) {
-      const first = raw.slice(0, 18);
-      const tail = raw.slice(18, 30).split("").reverse().join("");
-      return first + tail; // 1..18 + 30..19
+    if (n >= DOMINIC_TAIL) {
+      const first = raw.slice(0, n - DOMINIC_TAIL);           // 1..(n-32)
+      const tail  = raw.slice(n - DOMINIC_TAIL).split("").reverse().join(""); // n..(n-32+1)
+      return first + tail; // ex.: n=50 => 1..18 + 50..19
     }
-    if (n === 50) {
-      const first = raw.slice(0, 30);
-      const tail = raw.slice(30, 50).split("").reverse().join("");
-      return first + tail; // 1..30 + 50..31
-    }
-    // fallback (se por algum motivo gerar outro tamanho)
-    return raw;
+    return raw; // se a sequência for menor que 32, não inverte
   };
 
   // ===== Voz =====
@@ -420,10 +416,10 @@ export default function MemorizadorPAO() {
       : "1→60"
     : `1→${qtd}`;
 
+  const n = rawDigits.length || dominicSize;
+  const firstCount = Math.max(0, n - DOMINIC_TAIL);
   const dominicHint =
-    rawDigits.length === 50
-      ? "Modo Dominic 50 (lembrar: 1–30, depois 50→31)"
-      : "Modo Dominic 30 (lembrar: 1–18, depois 30→19)";
+    `Modo Dominic ${n} (lembrar: 1–${firstCount}, depois ${n}→${firstCount + 1})`;
 
   return (
     <div className="min-h-screen w-full bg-gradient-to-br from-blue-500 via-black to-orange-400 text-white flex items-center justify-center p-6">
