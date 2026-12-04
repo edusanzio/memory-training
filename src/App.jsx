@@ -1,15 +1,33 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import confetti from "canvas-confetti";
+import "./App.css";
 
-// Modo Dominic com FALA NORMAL (1→N) e VALIDAÇÃO Dominic:
-// - 30 dígitos: 1..18 + 30..19
-// - 50 dígitos: 1..30 + 50..31
+const DOMINIC_TAIL = 22;
+const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+const dominicSequenceFrom = (raw) => {
+  if (raw.length < DOMINIC_TAIL) return raw;
+  return raw.slice(0, -DOMINIC_TAIL) + raw.slice(-DOMINIC_TAIL).split("").reverse().join("");
+};
+
+const readSetting = (key, fallback) => {
+  try {
+    const saved = localStorage.getItem(`memorizador-${key}`);
+    if (saved === null) return fallback;
+    if (typeof fallback === "boolean") return saved === "true";
+    if (typeof fallback === "number") return Number.isFinite(Number(saved)) ? Number(saved) : fallback;
+    return saved;
+  } catch {
+    return fallback; // Storage may be disabled by the browser.
+  }
+};
+
+// Speech follows the original order; validation reverses the final DOMINIC_TAIL digits.
 
 export default function MemorizadorPAO() {
   // Configurações básicas
-  const [qtd, setQtd] = useState(30);
+  const [qtd, setQtd] = useState(() => clamp(readSetting("qtd", 30), 1, 10000));
   const [rawDigits, setRawDigits] = useState(""); // sequência original gerada
-  const [group6, setGroup6] = useState(true);
+  const [group6, setGroup6] = useState(() => readSetting("group6", true));
   const [hidden, setHidden] = useState(false);
 
   // Entrada/voz
@@ -20,25 +38,28 @@ export default function MemorizadorPAO() {
   const voicesRef = useRef(null);
 
   // Feedback visual
-  const [showSuccess, setShowSuccess] = useState(false);
   const [showError, setShowError] = useState(false);
+  const [copyStatus, setCopyStatus] = useState("");
 
   // Timer
   const [timerMs, setTimerMs] = useState(0);
   const [isTiming, setIsTiming] = useState(false);
 
   // Modo prática
-  const [practiceMode, setPracticeMode] = useState(false);
-  const [difficulty, setDifficulty] = useState("easy"); // easy | medium | hard
+  const [practiceMode, setPracticeMode] = useState(() => readSetting("practice", false));
+  const [difficulty, setDifficulty] = useState(() => {
+    const saved = readSetting("difficulty", "easy");
+    return ["easy", "medium", "hard"].includes(saved) ? saved : "easy";
+  });
 
   // Auto-fala
-  const [autoSpeak, setAutoSpeak] = useState(false);
-  const [digitsPerSec, setDigitsPerSec] = useState(2);
+  const [autoSpeak, setAutoSpeak] = useState(() => readSetting("autospeak", false));
+  const [digitsPerSec, setDigitsPerSec] = useState(() => clamp(readSetting("dps", 2), 1, 10));
   const autoSpeakId = useRef(null);
 
   // Modo Dominic
-  const [dominicMode, setDominicMode] = useState(true);
-  const [dominicSize, setDominicSize] = useState(30); // 30 | 50
+  const [dominicMode, setDominicMode] = useState(() => readSetting("dominic", true));
+  const [dominicSize, setDominicSize] = useState(() => readSetting("dominic-size", 30) === 50 ? 50 : 30);
 
   // Verificações aleatórias
   const [probePositions, setProbePositions] = useState([]); // ex.: [13, 25, 7]
@@ -51,7 +72,6 @@ export default function MemorizadorPAO() {
   const [tripletCorrect, setTripletCorrect] = useState(null);
 
   // ===== Utilitários =====
-  const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
   const formatTime = (ms) => {
     const total = Math.floor(ms / 10); // centésimos
     const cs = total % 100;
@@ -62,19 +82,6 @@ export default function MemorizadorPAO() {
   };
   const ordinal = (n) => `${n}°`;
 
-  // Quantos dígitos finais serão invertidos na validação
-  const DOMINIC_TAIL = 22; // <-- mude aqui
-
-  const dominicSequenceFrom = (raw) => {
-    const n = raw.length;
-    if (n >= DOMINIC_TAIL) {
-      const first = raw.slice(0, n - DOMINIC_TAIL);           // 1..(n-32)
-      const tail  = raw.slice(n - DOMINIC_TAIL).split("").reverse().join(""); // n..(n-32+1)
-      return first + tail; // ex.: n=50 => 1..18 + 50..19
-    }
-    return raw; // se a sequência for menor que 32, não inverte
-  };
-
   // ===== Voz =====
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -83,12 +90,15 @@ export default function MemorizadorPAO() {
         window.speechSynthesis && window.speechSynthesis.getVoices
           ? window.speechSynthesis.getVoices()
           : null;
-      setVoiceReady(true);
+      setVoiceReady(Boolean(window.speechSynthesis));
     };
     loadVoices();
     if (window.speechSynthesis) window.speechSynthesis.onvoiceschanged = loadVoices;
     return () => {
-      if (window && window.speechSynthesis) window.speechSynthesis.onvoiceschanged = null;
+      if (window.speechSynthesis) {
+        window.speechSynthesis.onvoiceschanged = null;
+        window.speechSynthesis.cancel();
+      }
     };
   }, []);
 
@@ -138,30 +148,6 @@ export default function MemorizadorPAO() {
   // ===== Persistência =====
   useEffect(() => {
     try {
-      const savedQtd = localStorage.getItem("memorizador-qtd");
-      const savedGroup6 = localStorage.getItem("memorizador-group6");
-      const savedPractice = localStorage.getItem("memorizador-practice");
-      const savedDiff = localStorage.getItem("memorizador-difficulty");
-      const savedAuto = localStorage.getItem("memorizador-autospeak");
-      const savedRate = localStorage.getItem("memorizador-dps");
-      const savedDominic = localStorage.getItem("memorizador-dominic");
-      const savedDominicSize = localStorage.getItem("memorizador-dominic-size");
-      if (savedQtd) setQtd(Number(savedQtd));
-      if (savedGroup6) setGroup6(savedGroup6 === "true");
-      if (savedPractice) setPracticeMode(savedPractice === "true");
-      if (savedDiff && ["easy", "medium", "hard"].includes(savedDiff)) setDifficulty(savedDiff);
-      if (savedAuto) setAutoSpeak(savedAuto === "true");
-      if (savedRate) setDigitsPerSec(clamp(Number(savedRate) || 2, 1, 10));
-      if (savedDominic) setDominicMode(savedDominic === "true");
-      if (savedDominicSize) {
-        const v = Number(savedDominicSize);
-        setDominicSize(v === 50 ? 50 : 30);
-      }
-    } catch {}
-  }, []);
-
-  useEffect(() => {
-    try {
       localStorage.setItem("memorizador-qtd", String(qtd));
       localStorage.setItem("memorizador-group6", String(group6));
       localStorage.setItem("memorizador-practice", String(practiceMode));
@@ -170,7 +156,9 @@ export default function MemorizadorPAO() {
       localStorage.setItem("memorizador-dps", String(digitsPerSec));
       localStorage.setItem("memorizador-dominic", String(dominicMode));
       localStorage.setItem("memorizador-dominic-size", String(dominicSize));
-    } catch {}
+    } catch {
+      // Training remains available when settings cannot be persisted.
+    }
   }, [qtd, group6, practiceMode, difficulty, autoSpeak, digitsPerSec, dominicMode, dominicSize]);
 
   // ===== Exibição (sempre mostra o original) =====
@@ -225,7 +213,7 @@ export default function MemorizadorPAO() {
     const val = e.target.value.replace(/\D/g, "").slice(0, 1); // só 1 dígito
     setProbeInputs((prev) => ({ ...prev, [pos]: val }));
     if (!rawDigits) return;
-    const correct = val !== "" && rawDigits[pos - 1] === val;   // sempre na sequência ORIGINAL
+    const correct = val === "" ? null : rawDigits[pos - 1] === val;
     setProbeResults((prev) => ({ ...prev, [pos]: correct }));
   };
 
@@ -242,16 +230,10 @@ export default function MemorizadorPAO() {
   };
 
   // ===== Geração =====
-  const resolveQtd = () => {
-    if (dominicMode) return dominicSize; // 30 ou 50 para Dominic
-    if (!practiceMode) return clamp(Number(qtd) || 0, 1, 10000);
-    if (difficulty === "easy") return 10;
-    if (difficulty === "medium") return 30;
-    return 60; // hard
-  };
-
-  const generateDigits = () => {
-    const n = resolveQtd();
+  const generateDigits = useCallback(() => {
+    const n = dominicMode ? dominicSize : practiceMode
+      ? { easy: 10, medium: 30, hard: 60 }[difficulty]
+      : clamp(Number(qtd) || 0, 1, 10000);
     const cryptoOK =
       typeof window !== "undefined" && window.crypto && window.crypto.getRandomValues;
     let out = "";
@@ -270,18 +252,14 @@ export default function MemorizadorPAO() {
     setSpeakCursor(0);
     setInputValue("");
     setHidden(false);
-    setShowSuccess(false);
     setShowError(false);
+    setCopyStatus("");
     setIsTiming(true);
     setTimerMs(0);
 
     // Verificações aleatórias com base na nova sequência
     buildProbesFromDigits(out);
-  };
-
-  const resetSequence = () => {
-    setSpeakCursor(0);
-  };
+  }, [dominicMode, dominicSize, practiceMode, difficulty, qtd]);
 
   const clearAll = () => {
     setRawDigits("");
@@ -289,8 +267,11 @@ export default function MemorizadorPAO() {
     setSpeakCursor(0);
     setIsTiming(false);
     setTimerMs(0);
-    setShowSuccess(false);
     setShowError(false);
+    setCopyStatus("");
+    setAutoSpeak(false);
+    window.speechSynthesis?.cancel();
+    setSpeaking(false);
 
     // limpar verificações
     setProbePositions([]);
@@ -333,8 +314,8 @@ export default function MemorizadorPAO() {
     const onKeyDown = (e) => {
       const target = e.target || null;
       const tag = target && target.tagName ? target.tagName.toUpperCase() : "";
-      const isTyping = tag === "INPUT" || tag === "TEXTAREA";
-      if (isTyping) return;
+      const isInteractive = ["INPUT", "TEXTAREA", "SELECT", "BUTTON", "A"].includes(tag);
+      if (isInteractive || target?.isContentEditable || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
 
       if (e.code === "Space") {
         e.preventDefault();
@@ -347,11 +328,11 @@ export default function MemorizadorPAO() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [speakNextDigit]);
+  }, [speakNextDigit, generateDigits]);
 
   // ===== Entrada do usuário (validação usa ordem Dominic se ativado) =====
   const handleInputChange = (e) => {
-    const val = e.target.value;
+    const val = e.target.value.replace(/[^\d\s]/g, "");
     const cleanTarget = validationDigits;
     const cleanVal = val.replace(/\s/g, "");
     setInputValue(val);
@@ -369,11 +350,13 @@ export default function MemorizadorPAO() {
     }
 
     if (cleanVal === cleanTarget && cleanTarget.length > 0) {
-      setShowSuccess(true);
       try {
-        confetti({ particleCount: 200, spread: 100 });
-      } catch {}
-      setTimeout(() => setShowSuccess(false), 2000);
+        if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+          confetti({ particleCount: 200, spread: 100 });
+        }
+      } catch {
+        // Success feedback remains visible when canvas effects are unavailable.
+      }
       setIsTiming(false);
     }
   };
@@ -386,13 +369,13 @@ export default function MemorizadorPAO() {
     return (
       <span>
         {chars.map((ch, idx) => {
-          if (ch === " ")
+          if (/\s/.test(ch))
             return (
               <span key={idx} className="text-white">
                 {" "}
               </span>
             );
-        const correct = cleanTarget[rawIdx] === ch;
+          const correct = cleanTarget[rawIdx] === ch;
           rawIdx += 1; // só avança índice do alvo quando é dígito
           return (
             <span key={idx} className={correct ? "text-green-400" : "text-red-400"}>
@@ -421,26 +404,34 @@ export default function MemorizadorPAO() {
   const dominicHint =
     `Modo Dominic ${n} (lembrar: 1–${firstCount}, depois ${n}→${firstCount + 1})`;
 
+  const copyDigits = async () => {
+    try {
+      await navigator.clipboard.writeText(rawDigits);
+      setCopyStatus("Número copiado.");
+    } catch {
+      setCopyStatus("Não foi possível copiar. Selecione o número original e copie manualmente.");
+    }
+  };
+  const cleanInput = inputValue.replace(/\s/g, "");
+  const hasMismatch = Boolean(rawDigits) && [...cleanInput].some((digit, i) => digit !== validationDigits[i]);
+  const isComplete = Boolean(rawDigits) && cleanInput === validationDigits;
+
   return (
-    <div className="min-h-screen w-full bg-gradient-to-br from-blue-500 via-black to-orange-400 text-white flex items-center justify-center p-6">
-      <div
-        className={`w-full max-w-3xl bg-black/80 rounded-2xl shadow-xl p-6 md:p-8 space-y-6 ring-4 ring-white/20 ring-inset ${
-          showError ? "animate-shake" : ""
-        }`}
-      >
+    <main className="app-shell">
+      <div className="training-panel">
         {/* Header */}
-        <header className="flex items-center justify-between gap-4">
+        <header className="app-header">
           <h1 className="text-2xl md:text-3xl font-semibold tracking-tight text-orange-300">
             Memorizador de Dígitos (PAO)
           </h1>
-          <div className="flex flex-col items-end text-xs md:text-sm text-blue-200">
-            <span>Espaço: falar próximo dígito ({speakRangeLabel})</span>
-            <span>Enter: gerar dígitos</span>
+          <div className="shortcuts" aria-label="Atalhos de teclado">
+            <span><kbd>Espaço</kbd> falar próximo dígito ({speakRangeLabel})</span>
+            <span><kbd>Enter</kbd> gerar dígitos</span>
           </div>
         </header>
 
         {/* Controles principais */}
-        <section className="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
+        <section className="generate-section" aria-label="Configurações do treino">
           {!practiceMode && !dominicMode && (
             <div className="flex flex-col gap-2">
               <label htmlFor="qtd" className="text-sm text-orange-200">
@@ -460,8 +451,9 @@ export default function MemorizadorPAO() {
 
           {practiceMode && !dominicMode && (
             <div className="flex flex-col gap-2">
-              <label className="text-sm text-orange-200">Dificuldade (modo prática)</label>
+              <label htmlFor="difficulty" className="text-sm text-orange-200">Dificuldade (modo prática)</label>
               <select
+                id="difficulty"
                 value={difficulty}
                 onChange={(e) => setDifficulty(e.target.value)}
                 className="border rounded-xl px-3 py-2 outline-none text-white bg-black/40"
@@ -473,16 +465,16 @@ export default function MemorizadorPAO() {
             </div>
           )}
 
-          <div className="flex items-end gap-3">
+          <div className="generate-actions">
             <button
               onClick={generateDigits}
-              className="bg-blue-600 text-white rounded-xl px-4 py-3 font-medium hover:bg-blue-500 flex-1"
+              className="button button-primary"
             >
               Gerar dígitos aleatórios
             </button>
             <button
               onClick={clearAll}
-              className="border border-white/40 text-white rounded-xl px-4 py-3 font-medium hover:bg-white/10"
+              className="button"
             >
               Limpar
             </button>
@@ -490,7 +482,7 @@ export default function MemorizadorPAO() {
         </section>
 
         {/* Opções */}
-        <section className="flex flex-wrap items-center gap-6">
+        <section className="options-section" aria-label="Opções de exibição e voz">
           <label className="flex items-center gap-2 text-orange-200">
             <input
               type="checkbox"
@@ -502,23 +494,25 @@ export default function MemorizadorPAO() {
           <label className="flex items-center gap-2 text-orange-200">
             <input
               type="checkbox"
-              checked={hidden}
-              onChange={(e) => setHidden(e.target.checked)}
+              checked={!hidden}
+              onChange={(e) => setHidden(!e.target.checked)}
             />
-            {hidden ? "Número original escondido" : "Mostrar número original"}
+            Mostrar número original
           </label>
           <label className="flex items-center gap-2 text-blue-200">
             <input
               type="checkbox"
               checked={autoSpeak}
               onChange={(e) => setAutoSpeak(e.target.checked)}
-              disabled={!speakSource && !dominicMode && !practiceMode}
+              disabled={!voiceReady || (!speakSource && !dominicMode && !practiceMode)}
             />
             Auto-falar sequência ({speakRangeLabel})
           </label>
           <div className="flex items-center gap-2 text-blue-200">
-            <span className="text-xs">{digitsPerSec} díg/s</span>
+            <label htmlFor="speech-rate" className="text-xs">{digitsPerSec} díg/s</label>
             <input
+              id="speech-rate"
+              aria-label="Velocidade da fala em dígitos por segundo"
               type="range"
               min={1}
               max={10}
@@ -528,21 +522,27 @@ export default function MemorizadorPAO() {
             />
           </div>
 
+          <div className="voice-actions">
+            <button onClick={speakNextDigit} disabled={!speakSource || !voiceReady} className="button button-small">Falar próximo dígito</button>
+            <span role="status" className="voice-status">{!voiceReady ? "Voz indisponível neste navegador" : speaking ? "Falando…" : ""}</span>
+          </div>
+
           {/* Modo Dominic e seletor de tamanho */}
-          <div className="flex items-center gap-4">
+          <div className="dominic-settings">
             <label className="flex items-center gap-2 text-emerald-200">
               <input
                 type="checkbox"
                 checked={dominicMode}
                 onChange={(e) => setDominicMode(e.target.checked)}
               />
-              {dominicHint}
+              <span>{dominicHint}</span>
             </label>
 
             {dominicMode && (
               <div className="flex items-center gap-2 text-emerald-200">
-                <span className="text-sm">Tamanho:</span>
+                <label htmlFor="dominic-size" className="text-sm">Tamanho:</label>
                 <select
+                  id="dominic-size"
                   value={dominicSize}
                   onChange={(e) => setDominicSize(Number(e.target.value))}
                   className="border rounded-xl px-3 py-2 outline-none text-white bg-black/40"
@@ -568,16 +568,16 @@ export default function MemorizadorPAO() {
 
         {/* Mostrador de dígitos (original sempre) */}
         {!hidden && (
-          <div className="rounded-2xl border border-orange-400 bg-black/40 p-4 font-mono text-lg tracking-wide">
+          <div className={`sequence-display ${rawDigits ? "" : "is-empty"}`} aria-label="Número original">
             {digitsDisplay || (
-              <span className="text-neutral-400">Gere os dígitos para começar…</span>
+              <span>Gere os dígitos para começar…</span>
             )}
           </div>
         )}
 
         {/* Entrada do usuário — digitação em cima, comparação embaixo */}
-        <section className="space-y-3">
-          <label className="text-orange-200" htmlFor="digit-input">
+        <section className="answer-section" aria-labelledby="answer-label">
+          <label id="answer-label" className="answer-label" htmlFor="digit-input">
             Digite o número memorizado{dominicMode ? " (ordem Dominic)" : ""}:
           </label>
 
@@ -585,48 +585,49 @@ export default function MemorizadorPAO() {
           <input
             id="digit-input"
             type="text"
+            inputMode="numeric"
+            autoComplete="off"
+            disabled={!rawDigits}
+            aria-invalid={hasMismatch}
+            aria-describedby="answer-help answer-status"
             value={inputValue}
             onChange={handleInputChange}
             spellCheck={false}
-            className="w-full rounded-xl px-4 py-3 text-white bg-black/60 font-mono text-xl tracking-widest border-2 border-orange-400 focus:outline-none focus:ring-2 focus:ring-orange-300"
+            className={`answer-input ${showError ? "has-error" : ""}`}
             placeholder={group6 ? "Você pode usar espaços entre blocos" : "Digite sem espaços"}
           />
 
           {/* COMPARAÇÃO (MENOS DESTAQUE) */}
           <div className="space-y-1">
-            <div className="text-xs text-blue-200">Comparação (tempo real)</div>
+            <div className="comparison-heading"><span id="answer-help">Comparação (tempo real)</span><span>{cleanInput.length} / {rawDigits.length || "—"} dígitos</span></div>
             <div
-              className={`w-full rounded-xl px-3 py-2 bg-black/30 border ${
-                showError ? "border-red-400" : "border-white/20"
-              } min-h-[3rem] font-mono text-base`}
+              className={`comparison ${hasMismatch ? "has-error" : isComplete ? "is-correct" : ""}`}
             >
-              <ColoredInput />
+              {inputValue ? <ColoredInput /> : <span className="comparison-placeholder">{rawDigits ? "Sua resposta aparece aqui enquanto você digita." : "A comparação aparece aqui quando o treino começar."}</span>}
             </div>
           </div>
 
-          <div className="flex gap-3">
+          <p id="answer-status" className={`answer-status ${hasMismatch ? "status-error" : "status-success"}`} role="status">{hasMismatch ? "Há dígitos diferentes. Confira os trechos em vermelho e tente novamente." : isComplete ? "Perfeito! Você digitou todos os dígitos corretamente." : ""}</p>
+          <div className="copy-row">
             <button
-              onClick={() =>
-                navigator.clipboard &&
-                navigator.clipboard.writeText &&
-                navigator.clipboard.writeText(rawDigits).catch(() => {})
-              }
+              onClick={copyDigits}
               disabled={!rawDigits}
-              className="border border-white/40 text-white rounded-xl px-4 py-2 font-medium disabled:opacity-40 hover:bg-white/10"
+              className="button button-small"
             >
               Copiar número original
             </button>
+            <span role="status" className="copy-status">{copyStatus}</span>
           </div>
         </section>
 
         {/* Verificações rápidas */}
-        <section className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-lg font-semibold text-emerald-300">Verificações rápidas</h2>
+        <section className="probes-section" aria-labelledby="probes-title">
+          <div className="section-heading">
+            <h2 id="probes-title" className="text-lg font-semibold text-emerald-300">Verificações rápidas</h2>
             <button
               onClick={regenerateProbes}
               disabled={!rawDigits}
-              className="px-3 py-2 rounded-lg border border-emerald-400 text-emerald-300 hover:bg-emerald-400/10 disabled:opacity-40"
+              className="button button-small button-emerald"
               title="Sortear novas perguntas sem gerar novos dígitos"
             >
               Recriar perguntas
@@ -634,7 +635,7 @@ export default function MemorizadorPAO() {
           </div>
 
           {/* 3 perguntas de posição aleatória */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="probe-grid">
             {probePositions.length === 0 ? (
               <div className="text-sm text-blue-200 md:col-span-3">
                 Gere uma sequência para aparecerem as perguntas.
@@ -643,15 +644,10 @@ export default function MemorizadorPAO() {
               probePositions.map((pos) => {
                 const value = probeInputs[pos] || "";
                 const res = probeResults[pos];
-                const border =
-                  res == null
-                    ? "border-white/30"
-                    : res
-                    ? "border-green-400"
-                    : "border-red-400";
+                const feedbackClass = res == null ? "" : res ? "is-correct" : "has-error";
                 return (
                   <div key={pos} className="flex flex-col gap-1">
-                    <label className="text-xs text-orange-200">
+                    <label htmlFor={`probe-${pos}`} className="text-xs text-orange-200">
                       Qual o {ordinal(pos)} dígito?
                     </label>
                     <input
@@ -659,10 +655,14 @@ export default function MemorizadorPAO() {
                       inputMode="numeric"
                       pattern="[0-9]*"
                       maxLength={1}
+                      id={`probe-${pos}`}
+                      aria-invalid={res === false}
+                      aria-describedby={`probe-result-${pos}`}
                       value={value}
                       onChange={handleProbeChange(pos)}
-                      className={`w-full rounded-lg px-2 py-2 bg-black/40 font-mono text-center border ${border}`}
+                      className={`probe-input ${feedbackClass}`}
                     />
+                    <span id={`probe-result-${pos}`} className={`probe-result ${res === false ? "status-error" : "status-success"}`} role="status">{res == null ? "" : res ? "Correto" : "Tente novamente"}</span>
                   </div>
                 );
               })
@@ -670,30 +670,34 @@ export default function MemorizadorPAO() {
           </div>
 
           {/* Desafio de subsequência (3 dígitos) */}
-          <div className="rounded-xl bg-black/30 border border-white/10 p-3">
+          <div className="triplet-section">
             {tripletSeq ? (
-              <div className="flex flex-col md:flex-row md:items-center gap-3">
+              <div className="triplet-content">
                 <div className="text-sm text-blue-100">
                   Sequência de 3 dígitos:&nbsp;
                   <span className="font-mono font-semibold text-white">{tripletSeq}</span>
                 </div>
-                <div className="flex items-center gap-2">
-                  <label className="text-xs text-orange-200">Em que posição começa?</label>
+                <div className="triplet-question">
+                  <label htmlFor="triplet-input" className="text-xs text-orange-200">Em que posição começa?</label>
                   <input
                     type="text"
                     inputMode="numeric"
                     pattern="[0-9]*"
+                    id="triplet-input"
+                    aria-invalid={tripletCorrect === false}
+                    aria-describedby="triplet-result"
                     value={tripletInput}
                     onChange={handleTripletGuess}
-                    className={`rounded-lg px-2 py-2 bg-black/40 font-mono w-28 border ${
+                    className={`triplet-input ${
                       tripletCorrect == null
-                        ? "border-white/30"
+                        ? ""
                         : tripletCorrect
-                        ? "border-green-400"
-                        : "border-red-400"
+                        ? "is-correct"
+                        : "has-error"
                     }`}
                   />
                   <span className="text-xs text-blue-300">1–{rawDigits.length}</span>
+                  <span id="triplet-result" className={`text-xs ${tripletCorrect === false ? "status-error" : "status-success"}`} role="status">{tripletCorrect == null ? "" : tripletCorrect ? "Correto" : "Tente novamente"}</span>
                 </div>
               </div>
             ) : (
@@ -705,52 +709,36 @@ export default function MemorizadorPAO() {
         </section>
 
         {/* Timer (sem tentativas e sem acertos/média) */}
-        <section className="grid grid-cols-1 gap-3 text-sm text-blue-100">
-          <div className="rounded-xl bg-black/40 p-3 border border-white/10">
+        <section className="timer-section" aria-label="Cronômetro">
+          <div className="timer-readout">
             <div className="text-xs text-blue-300">Tempo</div>
-            <div className="text-2xl font-mono">{formatTime(timerMs)}</div>
-            <div className="mt-2 flex gap-2">
-              <button
-                onClick={() => setIsTiming(true)}
-                className="px-3 py-1 rounded-lg bg-white/10 hover:bg-white/20"
-              >
-                Iniciar
-              </button>
-              <button
-                onClick={() => setIsTiming(false)}
-                className="px-3 py-1 rounded-lg bg-white/10 hover:bg-white/20"
-              >
-                Pausar
-              </button>
-              <button
-                onClick={() => setTimerMs(0)}
-                className="px-3 py-1 rounded-lg bg-white/10 hover:bg-white/20"
-              >
-                Zerar
-              </button>
-            </div>
+            <div className="timer-digits">{formatTime(timerMs)}</div>
+          </div>
+          <div className="timer-actions">
+            <button
+              onClick={() => setIsTiming(true)}
+              disabled={isTiming}
+              className="button button-small"
+            >
+              Iniciar
+            </button>
+            <button
+              onClick={() => setIsTiming(false)}
+              disabled={!isTiming}
+              className="button button-small"
+            >
+              Pausar
+            </button>
+            <button
+              onClick={() => setTimerMs(0)}
+              disabled={timerMs === 0}
+              className="button button-small"
+            >
+              Zerar
+            </button>
           </div>
         </section>
-
-        {/* Sucesso */}
-        {showSuccess && (
-          <div className="rounded-xl border border-green-400 bg-green-500/10 text-green-300 p-3">
-            Perfeito! Você digitou todos os dígitos corretamente. 🎉
-          </div>
-        )}
       </div>
-
-      {/* Pequena animação de shake */}
-      <style>{`
-        .animate-shake { animation: shake 0.15s linear 1; }
-        @keyframes shake {
-          0% { transform: translateX(0); }
-          25% { transform: translateX(-4px); }
-          50% { transform: translateX(4px); }
-          75% { transform: translateX(-2px); }
-          100% { transform: translateX(0); }
-        }
-      `}</style>
-    </div>
+    </main>
   );
 }
